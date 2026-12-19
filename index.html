@@ -1,0 +1,240 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ConvocaCount | QR Scanner</title>
+
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: Arial, sans-serif;
+      background: #f2f6ff;
+      color: #263b59;
+    }
+
+    .container {
+      max-width: 650px;
+      margin: 30px auto;
+    }
+
+    .card {
+      background: white;
+      padding: 24px;
+      margin-bottom: 18px;
+      border: 1px solid #e1e9f5;
+      border-radius: 16px;
+      box-shadow: 0 5px 18px rgba(40,75,120,.06);
+    }
+
+    h2 { color: #245da8; }
+
+    p { color: #64748b; line-height: 1.5; }
+
+    button {
+      background: #2867b7;
+      color: white;
+      border: 0;
+      border-radius: 9px;
+      padding: 13px 20px;
+      margin: 5px 5px 5px 0;
+      cursor: pointer;
+      font-weight: bold;
+    }
+
+    button.secondary {
+      background: #eaf2ff;
+      color: #24518a;
+    }
+
+    #reader {
+      width: 100%;
+      margin-top: 18px;
+      overflow: hidden;
+      border-radius: 12px;
+    }
+
+    .status {
+      padding: 13px;
+      margin-top: 15px;
+      border-radius: 9px;
+      background: #eef5ff;
+      overflow-wrap: anywhere;
+    }
+
+    .error {
+      background: #fff0f0;
+      color: #a32e2e;
+    }
+
+    input {
+      width: 100%;
+      padding: 13px;
+      border: 1px solid #d5deeb;
+      border-radius: 9px;
+      margin: 10px 0;
+      font-size: 15px;
+    }
+
+    @media(max-width:600px) {
+      body { padding: 12px; }
+      .card { padding: 17px; }
+      button { width: 100%; margin: 5px 0; }
+    }
+  </style>
+</head>
+
+<body>
+  <main class="container">
+
+    <section class="card">
+      <h2>ConvocaCount QR Scanner</h2>
+      <p>Scan a candidate's convocation QR code to verify registration.</p>
+
+      <button id="startBtn" onclick="startScanner()">Start Camera</button>
+      <button class="secondary" onclick="stopScanner()">Stop Camera</button>
+
+      <div id="reader"></div>
+
+      <div id="status" class="status">
+        Ready to scan.
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>Manual QR Verification</h3>
+      <input id="manualQr" placeholder="Paste QR code text here">
+      <button onclick="submitQr(document.getElementById('manualQr').value)">
+        Verify QR
+      </button>
+    </section>
+
+  </main>
+
+  <script>
+    // Replace this with your deployed Apps Script web app URL.
+    const APPS_SCRIPT_URL = 'PASTE_YOUR_APPS_SCRIPT_WEB_APP_URL_HERE';
+
+    let scanner = null;
+    let running = false;
+    let submitting = false;
+
+    function setStatus(message, error = false) {
+      const el = document.getElementById('status');
+      el.textContent = message;
+      el.className = error ? 'status error' : 'status';
+    }
+
+    async function startScanner() {
+      if (submitting || running) return;
+
+      if (!window.isSecureContext ||
+          !navigator.mediaDevices ||
+          !navigator.mediaDevices.getUserMedia) {
+        setStatus('Secure camera access is unavailable in this browser.', true);
+        return;
+      }
+
+      if (typeof Html5Qrcode === 'undefined') {
+        setStatus('QR scanning library could not load. Check your internet connection.', true);
+        return;
+      }
+
+      try {
+        scanner = new Html5Qrcode('reader');
+
+        setStatus('Requesting camera access...');
+
+        const cameras = await Html5Qrcode.getCameras();
+
+        if (!cameras.length) {
+          throw new Error('No camera detected.');
+        }
+
+        const selected = cameras.find(c =>
+          /back|rear|environment/i.test(c.label)
+        ) || cameras[0];
+
+        await scanner.start(
+          selected.id,
+          {
+            fps: 10,
+            qrbox: { width: 250, height: 250 }
+          },
+          function(decodedText) {
+            if (submitting) return;
+
+            submitting = true;
+            document.getElementById('manualQr').value = decodedText;
+
+            stopScanner().then(() => submitQr(decodedText));
+          },
+          function() {}
+        );
+
+        running = true;
+        document.getElementById('startBtn').disabled = true;
+        setStatus('Camera active. Point it at the candidate QR code.');
+
+      } catch(error) {
+        running = false;
+        setStatus(error.message || 'Unable to start camera.', true);
+      }
+    }
+
+    async function stopScanner() {
+      if (scanner && running) {
+        try {
+          await scanner.stop();
+        } catch(error) {}
+
+        try {
+          await scanner.clear();
+        } catch(error) {}
+      }
+
+      running = false;
+      scanner = null;
+      document.getElementById('startBtn').disabled = false;
+    }
+
+    function submitQr(payload) {
+      const value = String(payload || '').trim();
+
+      if (!value) {
+        submitting = false;
+        setStatus('Please scan or enter a QR code.', true);
+        return;
+      }
+
+      if (APPS_SCRIPT_URL.includes('PASTE_YOUR')) {
+        submitting = false;
+        setStatus('Apps Script URL has not been configured yet.', true);
+        return;
+      }
+
+      const parts = value.split('|');
+
+      if (parts.length !== 3 || parts[0] !== 'CC1') {
+        submitting = false;
+        setStatus('Invalid ConvocaCount QR format.', true);
+        return;
+      }
+
+      setStatus('Opening secure candidate verification...');
+
+      const destination = new URL(APPS_SCRIPT_URL);
+      destination.searchParams.set('page', 'verifyqr');
+      destination.searchParams.set('payload', value);
+
+      window.location.href = destination.toString();
+    }
+  </script>
+</body>
+</html>
